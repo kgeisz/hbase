@@ -770,15 +770,15 @@ public abstract class IntegrationTestBackupRestoreBase extends IntegrationTestBa
   @Override
   protected void addOptions() {
     addOptWithArg(REGIONSERVER_COUNT_KEY,
-      "Total number of region servers. Default: '" + DEFAULT_REGIONSERVER_COUNT + "'");
+      "Total number of region servers. Default: " + DEFAULT_REGIONSERVER_COUNT);
     addOptWithArg(REGION_COUNT_KEY, "Total number of regions. Default: " + DEFAULT_REGION_COUNT);
     addOptWithArg(ROWS_PER_ITERATION_KEY,
-      "Total number of data rows to be loaded during one iteration." + " Default: "
+      "Total number of data rows to be loaded during one iteration. Default: "
         + DEFAULT_ROWS_IN_ITERATION);
     addOptWithArg(NUM_ITERATIONS_KEY,
-      "Total number iterations." + " Default: " + DEFAULT_NUM_ITERATIONS);
+      "Total number iterations. Default: " + DEFAULT_NUM_ITERATIONS);
     addOptWithArg(NUMBER_OF_TABLES_KEY,
-      "Total number of tables in the test." + " Default: " + DEFAULT_NUMBER_OF_TABLES);
+      "Total number of tables in the test. Default: " + DEFAULT_NUMBER_OF_TABLES);
     addOptWithArg(SLEEP_TIME_KEY, "Sleep time of chaos monkey in ms "
       + "to restart random region server. Default: " + SLEEP_TIME_DEFAULT);
   }
@@ -804,5 +804,4 @@ public abstract class IntegrationTestBackupRestoreBase extends IntegrationTestBa
       .add(ROWS_PER_ITERATION_KEY, rowsInIteration).add(NUM_ITERATIONS_KEY, numIterations)
       .add(NUMBER_OF_TABLES_KEY, numTables).add(SLEEP_TIME_KEY, sleepTime).toString());
   }
-
 }

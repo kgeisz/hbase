@@ -49,7 +49,6 @@ import org.apache.hadoop.hbase.client.Scan;
 import org.apache.hadoop.hbase.client.Table;
 import org.apache.hadoop.hbase.filter.KeyOnlyFilter;
 import org.apache.hadoop.hbase.util.Bytes;
-import org.apache.hadoop.hbase.util.EnvironmentEdgeManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -63,6 +62,7 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
   protected static final String PITR_TABLE_BASE_NAME = CLASS_NAME + ".pitr.success";
   protected static final String RESTORED_TABLE = "restoredTable";
   protected static final int DEFAULT_NUMBER_OF_TABLES = 2;
+  protected static final int DEFAULT_NUM_ITERATIONS = 1;
 
   private static Path restoreRootDir;
 
@@ -79,7 +79,7 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
 
     regionServerCount = 1;
     rowsInIteration = 100;
-    numTables = DEFAULT_NUMBER_OF_TABLES;
+    numIterations = 1;
 
     LOG.info("Initializing cluster with {} region server(s)", regionServerCount);
     util.initializeCluster(regionServerCount);
@@ -99,9 +99,7 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
     LOG.info("Running Point-In-Time-Restore integration test");
     try (Connection conn = util.getConnection(); BackupAdmin client = new BackupAdminImpl(conn)) {
 
-//      runPitrFailureFromUsingNonContinuousFullBackup(client);
-
-      setEnvironmentEdgeToNumDaysAgo(30);
+      runPitrFailureFromUsingNonContinuousFullBackup(client);
 
       // TODO:
       //  test deleting WALs
@@ -120,7 +118,7 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       String fullBackupId = backup(fullBackupRequest, client, backupIds);
       LOG.info("Finished full backup on tables {} with backup ID: {}", tables, fullBackupId);
 
-      setEnvironmentEdgeToNumDaysAgo(25);
+      long restoreTimestamp = getCurrentTimeMilliseconds();
 
       // Add rows to the table
       LOG.info("kevin: Loading more data into table {} after performing PITR", tables.get(0));
@@ -129,25 +127,21 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       LOG.info("kevin: Current row count for table after full backup {} is: {}", tables.get(0),
         postFullBackupRowCount);
 
-      int numDaysAgo = 20;
-      setEnvironmentEdgeToNumDaysAgo(numDaysAgo);
-
-//      runPitrValidationOnlyModeTestCase(client, tables);
-//      runPitrFailureFromUsingTimeBeforeOldestBackup(client, tables);
-//      runPitrFailureFromUsingDateAfterRetentionWindow(client, tables);
-      runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts, 26);
+      runPitrValidationOnlyModeTestCase(client, tables);
+      runPitrFailureFromUsingTimeBeforeOldestBackup(client, tables);
+      runPitrFailureFromUsingDateAfterRetentionWindow(client, tables);
+      runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts, restoreTimestamp);
 
       // The original tables still have all of their rows
       int rowCountMultiplier = 2;
       verifyExpectedSourceTableRowCounts(tables, rowCountMultiplier);
 
-      for (int i = 1; i <= 3; i++) {
-        // Move time "two days closer". Ex. 20 days ago -> 18
-        // Add data to the tables at this point in time.
-        numDaysAgo = moveTwoDaysCloserAndLoadData(tables, numDaysAgo);
+      for (int i = 1; i <= numIterations; i++) {
+        // Add data to the tables at this time; note the timestamp after replication completes
+        loadRandomDataIntoTables(tables);
         expectedTargetTableRowCounts = getExpectedTargetTableRowCounts(tables);
-
         waitForCheckpointToUpdateForAllTables(conn, tables);
+        restoreTimestamp = getCurrentTimeMilliseconds();
 
         LOG.info("kevin: Creating incremental backup number {} for tables: {}", i, tables);
         BackupRequest request = createIncrementalBackupRequest(tables, true);
@@ -155,52 +149,33 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
         LOG.info("kevin: Created incremental backup number {} on tables {} with ID: {}", i, tables,
           incrementalBackupId);
 
-        // Move time another "two days closer". Ex. 18 days ago -> 16
-        // Add data to the tables at this point in time.
-        numDaysAgo = moveTwoDaysCloserAndLoadData(tables, numDaysAgo);
-
-        // Restore tables to how they were "one day ago"
-        // Ex. Current time is "16 days ago"; restore to 17 days ago
-        // The most recently added data should not be in these restored tables
-        runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts,
-          numDaysAgo + 1);
+        // The restored tables should not include the new rows added here
+        loadRandomDataIntoTables(tables);
+        runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts, restoreTimestamp);
 
         // The original table still has all of its rows
         rowCountMultiplier = rowCountMultiplier + 2;
         verifyExpectedSourceTableRowCounts(tables, rowCountMultiplier);
       }
 
-      // Setting to 6 days ago after the 3 iterations above
-      numDaysAgo = numDaysAgo - 2;
-      setEnvironmentEdgeToNumDaysAgo(numDaysAgo);
-
       expectedTargetTableRowCounts = getExpectedTargetTableRowCounts(tables);
-      LinkedHashMap<TableName, Integer> sourceTableRowCountsPreRowDelete = getTableRowCounts(tables);
+      LinkedHashMap<TableName, Integer> sourceTableRowCountsPreDelete = getTableRowCounts(tables);
+      restoreTimestamp = getCurrentTimeMilliseconds();
 
       // Delete a row from each table and save the deleted row
       List<byte[]> deletedRowFromEachSourceTable = deleteFirstRowFromEachTable(conn, tables);
-      verifyRowDeletedInEachTable(
-        conn, tables, deletedRowFromEachSourceTable, sourceTableRowCountsPreRowDelete);
-
+      verifyRowsWereDeleted(conn, tables, deletedRowFromEachSourceTable, sourceTableRowCountsPreDelete);
       waitForCheckpointToUpdateForAllTables(conn, tables);
 
-      // Set to 4 days ago
-      numDaysAgo = numDaysAgo - 2;
-      setEnvironmentEdgeToNumDaysAgo(numDaysAgo);
-
       // Run PITR and verify the deleted row has been restored in each table
-      // A row was deleted from each table "6 days ago". Restore to "7 days ago" and verify
-      // each restored table has the deleted row
       List<TableName> restoredTables
-        = runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts, numDaysAgo + 3);
+        = runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts, restoreTimestamp);
       verifyEachRestoredTableHasDeletedRow(conn, restoredTables, deletedRowFromEachSourceTable);
     }
   }
 
   // The PITR fails due to one table not having continuous backup enabled
   private void runPitrFailureFromUsingNonContinuousFullBackup(BackupAdmin client) throws Exception {
-    setEnvironmentEdgeToNumDaysAgo(50);
-
     // This table will be backed up via a non-continuous full backup
     TableName nonContinuousTableName =
       TableName.valueOf(CLASS_NAME + ".non-continuous.pitr.failure");
@@ -213,13 +188,12 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       createFullBackupRequest(List.of(nonContinuousTableName), false);
     String backupId = backup(fullBackupRequest, client, null);
 
-    setEnvironmentEdgeToNumDaysAgo(40);
+    long restoreTime = getCurrentTimeMilliseconds();
     loadRandomData(nonContinuousTableName, rowsInIteration);
 
     // Run a PITR that should fail since the full backup is not continuous
     PointInTimeRestoreRequest pitrRequest = createPitrRequest(List.of(nonContinuousTableName),
-      List.of(TableName.valueOf("nonContinuousRestoredTable")),
-      System.currentTimeMillis() - 41 * ONE_DAY_IN_MILLISECONDS, false);
+      List.of(TableName.valueOf("nonContinuousRestoredTable")), restoreTime, false);
     LOG.info("kevin: Running Point-In-Time-Restore on a non-continuous full backup. "
       + "Expecting a failure to occur");
     try {
@@ -243,9 +217,11 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
     throws IOException {
     List<TableName> restoredTables = getTargetTablesForPitrRestore(tables);
 
+    long restoreTime = System.currentTimeMillis();
+
     // Create request for PITR in validation-only mode
-    PointInTimeRestoreRequest pitrRequest = createPitrRequest(tables, restoredTables,
-      System.currentTimeMillis() - 26 * ONE_DAY_IN_MILLISECONDS, true);
+    PointInTimeRestoreRequest pitrRequest
+      = createPitrRequest(tables, restoredTables, restoreTime,true);
 
     // Run PITR in validation-only mode
     LOG.info("kevin: Running Point-In-Time-Restore in validation-only mode");
@@ -258,9 +234,9 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
     List<TableName> restoredTables = getTargetTablesForPitrRestore(tables);
 
     // Create bad PITR request due to date being before the oldest backup
-    long restoreToDatetime = System.currentTimeMillis() - 31 * ONE_DAY_IN_MILLISECONDS;
+    long restoreTimestamp = System.currentTimeMillis() - 31 * ONE_DAY_IN_MILLISECONDS;
     PointInTimeRestoreRequest pitrRequest = createPitrRequest(tables, restoredTables,
-      restoreToDatetime, false);
+      restoreTimestamp, false);
 
     // Run actual PITR
     LOG.info("kevin: Performing faulty Point-In-Time-Restore on table {} due to bad restore date",
@@ -270,8 +246,8 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       fail("Expected PITR to fail due to bad restore date");
     } catch (IOException e) {
       String expectedMsg = String.format(
-        "PITR failed: No valid backup/WALs found for source table %s (target: %s) before time %s",
-        tables.get(0), restoredTables.get(0), restoreToDatetime);
+        "Requested recovery time (%d) is out of the allowed PITR window (last 30 days)",
+        restoreTimestamp);
       assertTrue(e.getMessage().contains(expectedMsg),
         getIOExceptionAssertionFailureMsg(expectedMsg, e));
       LOG.info(
@@ -284,9 +260,9 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
     List<TableName> restoredTables = getTargetTablesForPitrRestore(tables);
 
     // Create bad PITR request due to date being before the oldest backup
-    long requestedRecoveryTime = System.currentTimeMillis() + ONE_DAY_IN_MILLISECONDS;
+    long restoreTimestamp = System.currentTimeMillis() + ONE_DAY_IN_MILLISECONDS;
     PointInTimeRestoreRequest pitrRequest =
-      createPitrRequest(tables, restoredTables, requestedRecoveryTime, false);
+      createPitrRequest(tables, restoredTables, restoreTimestamp, false);
 
     // Run actual PITR
     LOG.info("kevin: Performing faulty Point-In-Time-Restore on table {} due to restore date "
@@ -296,7 +272,7 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       fail("Expected PITR to fail due to using date after retention window");
     } catch (IOException e) {
       String expectedMsg = String.format(
-        "Requested recovery time (%s) is in the future", requestedRecoveryTime);
+        "Requested recovery time (%s) is in the future", restoreTimestamp);
       assertTrue(e.getMessage().contains(expectedMsg),
         getIOExceptionAssertionFailureMsg(expectedMsg, e));
       LOG.info("kevin: Got expected IOException after attempting PITR using a date after the "
@@ -305,12 +281,12 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
   }
 
   private List<TableName> runSuccessfulPitrAndVerifyRowCount(BackupAdmin client, List<TableName> tables,
-    LinkedHashMap<TableName, Integer> expectedPostPitrRowCounts, int toDaysAgo) throws IOException {
+    LinkedHashMap<TableName, Integer> expectedPostPitrRowCounts, long restoreTimestamp) throws IOException {
     List<TableName> restoredTables = getTargetTablesForPitrRestore(tables);
 
     // Create PITR request
     PointInTimeRestoreRequest pitrRequest = createPitrRequest(tables, restoredTables,
-      System.currentTimeMillis() - toDaysAgo * ONE_DAY_IN_MILLISECONDS, false);
+      restoreTimestamp, false);
 
     // Run PITR
     LOG.info("kevin: Performing Point-In-Time-Restore on tables {} and restoring to tables {}",
@@ -336,20 +312,16 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       .build();
   }
 
-  private void setEnvironmentEdgeToNumDaysAgo(int numDaysAgo) {
-    EnvironmentEdgeManager
-      .injectEdge(() -> System.currentTimeMillis() - numDaysAgo * ONE_DAY_IN_MILLISECONDS);
-    LOG.info("kevin: Finished setting to {} days ago", numDaysAgo);
-    LOG.info("kevin: EnvironmentEdgeManager current time: {}",
-      EnvironmentEdgeManager.currentTime());
-  }
-
-  private int moveTwoDaysCloserAndLoadData(List<TableName> tables, int numDaysAgo)
-    throws IOException {
-    numDaysAgo = numDaysAgo - 2;
-    setEnvironmentEdgeToNumDaysAgo(numDaysAgo);
-    loadRandomDataIntoTables(tables);
-    return numDaysAgo;
+  /**
+   * Gets the system's current time in milliseconds and then sleeps for 1 ms to guarantee the next
+   * action is not performed at this timestamp (such as loading data).
+   * @return the system's current time in ms
+   * @throws InterruptedException when an error during the thread's sleep occurs
+   */
+  private long getCurrentTimeMilliseconds() throws InterruptedException {
+    long currentTime = System.currentTimeMillis();
+    Thread.sleep(1);
+    return currentTime;
   }
 
   private void loadRandomDataIntoTables(List<TableName> tables) throws IOException {
@@ -410,7 +382,7 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
     return firstRowKey;
   }
 
-  private void verifyRowDeletedInEachTable(Connection conn, List<TableName> tables,
+  private void verifyRowsWereDeleted(Connection conn, List<TableName> tables,
     List<byte[]> deletedRows, LinkedHashMap<TableName, Integer> preDeleteRowCounts) throws IOException {
     LinkedHashMap<TableName, Integer> actualSourceRowCountsPostDelete = getTableRowCounts(tables);
     Iterator<byte[]> deletedRowsIterator = deletedRows.iterator();
@@ -511,8 +483,8 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
    * Uses a row count multiplier to calculate how many rows each source table in a list should have
    * at a certain time
    * @param tables             - source tables
-   * @param rowCountMultiplier - factor used to calculare each table's row count
-   * @return
+   * @param rowCountMultiplier - factor used to calculate each table's row count
+   * @return                   - Map of TableNames to expected row count for each table
    */
   private LinkedHashMap<TableName, Integer> calculateExpectedSourceTableRowCounts(List<TableName> tables,
     int rowCountMultiplier) {
