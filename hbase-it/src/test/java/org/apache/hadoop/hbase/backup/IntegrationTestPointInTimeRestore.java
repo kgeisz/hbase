@@ -384,18 +384,24 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
 
   private void verifyRowsWereDeleted(Connection conn, List<TableName> tables,
     List<byte[]> deletedRows, LinkedHashMap<TableName, Integer> preDeleteRowCounts) throws IOException {
-    LinkedHashMap<TableName, Integer> actualSourceRowCountsPostDelete = getTableRowCounts(tables);
+    LinkedHashMap<TableName, Integer> postDeleteRowCounts = getTableRowCounts(tables);
     Iterator<byte[]> deletedRowsIterator = deletedRows.iterator();
-    for (Map.Entry<TableName, Integer> entry : actualSourceRowCountsPostDelete.entrySet()) {
+
+    // Verify each table now has one less row and the deleted row is no longer in the table
+    for (Map.Entry<TableName, Integer> entry : postDeleteRowCounts.entrySet()) {
       TableName tableName = entry.getKey();
       Integer actualRowCount = entry.getValue();
       Integer expectedRowCount = preDeleteRowCounts.get(tableName) - 1;
       byte[] deletedRow = deletedRowsIterator.next();
+
+      // Verify the table now has one less row
       String msg = String.format(
         "Expected actual row count for table %s to be %d, got %d instead",
         tableName, expectedRowCount, actualRowCount
       );
       assertEquals(actualRowCount, expectedRowCount, msg);
+
+      // Verify the deleted row is no longer in the table
       try (Table table = conn.getTable(tableName)) {
         msg = String.format("Expected row to be deleted from table %s: %s",
           table, Bytes.toString(deletedRow));
@@ -404,11 +410,22 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
     }
   }
 
+  /**
+   * Verifies each table restored with PITR contains the row that was deleted from the corresponding
+   * source table
+   * @param conn Connection object
+   * @param restoredTables tables restored using PITR
+   * @param deletedRows the row deleted from each corresponding source table that was restored
+   *                    using PITR
+   * @throws IOException
+   */
   private void verifyEachRestoredTableHasDeletedRow(Connection conn, List<TableName> restoredTables,
     List<byte[]> deletedRows) throws IOException {
     assertEquals(restoredTables.size(), deletedRows.size());
     Iterator<TableName> restoredTablesIterator = restoredTables.iterator();
     Iterator<byte[]> deletedRowsIterator = deletedRows.iterator();
+
+    // Verify each restored table has the row originally deleted from the source table
     while (restoredTablesIterator.hasNext() && deletedRowsIterator.hasNext()) {
       TableName restoredTable = restoredTablesIterator.next();
       byte[] restoredRow = deletedRowsIterator.next();
