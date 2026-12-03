@@ -525,7 +525,9 @@ public abstract class IntegrationTestBackupRestoreBase extends IntegrationTestBa
     int sleepTimeSec = 10;
     int waitThresholdMs = 15 * 60 * 1000;
     long waitStartTime = System.currentTimeMillis();
-    while (!areAllTimestampsPastThreshold(checkpointTimestamps, latestMutationTimestamp, tableName)) {
+    while (
+      !areAllTimestampsPastThreshold(checkpointTimestamps, latestMutationTimestamp, tableName)
+    ) {
       if ((System.currentTimeMillis() - waitStartTime) >= waitThresholdMs) {
         throw new RuntimeException("Timed out waiting for the replication checkpoint timestamp of "
           + "each region server to catch up with the timestamp of the latest mutation on "
@@ -734,6 +736,13 @@ public abstract class IntegrationTestBackupRestoreBase extends IntegrationTestBa
   }
 
   /**
+   * Returns the number of tables to use when none is specified. Subclasses may override.
+   */
+  protected int getDefaultNumberOfTables() {
+    return DEFAULT_NUMBER_OF_TABLES;
+  }
+
+  /**
    * This method is useful for ensuring important test parameters are initialized when running
    * integration tests in IntelliJ or in the command line with Maven. Tests executed in the command
    * line via the bin/hbase command have their parameters set in
@@ -760,7 +769,7 @@ public abstract class IntegrationTestBackupRestoreBase extends IntegrationTestBa
     LOG.debug("numIterations is set to {}", numIterations);
 
     numTables =
-      conf.getInt(NUMBER_OF_TABLES_KEY, numTables > 0 ? numTables : DEFAULT_NUMBER_OF_TABLES);
+      conf.getInt(NUMBER_OF_TABLES_KEY, numTables > 0 ? numTables : getDefaultNumberOfTables());
     LOG.debug("numTables is set to {}", numTables);
 
     sleepTime = conf.getLong(SLEEP_TIME_KEY, sleepTime > 0 ? sleepTime : SLEEP_TIME_DEFAULT);
@@ -778,7 +787,7 @@ public abstract class IntegrationTestBackupRestoreBase extends IntegrationTestBa
     addOptWithArg(NUM_ITERATIONS_KEY,
       "Total number iterations. Default: " + DEFAULT_NUM_ITERATIONS);
     addOptWithArg(NUMBER_OF_TABLES_KEY,
-      "Total number of tables in the test. Default: " + DEFAULT_NUMBER_OF_TABLES);
+      "Total number of tables in the test. Default: " + getDefaultNumberOfTables());
     addOptWithArg(SLEEP_TIME_KEY, "Sleep time of chaos monkey in ms "
       + "to restart random region server. Default: " + SLEEP_TIME_DEFAULT);
   }
@@ -795,7 +804,7 @@ public abstract class IntegrationTestBackupRestoreBase extends IntegrationTestBa
     numIterations = Integer
       .parseInt(cmd.getOptionValue(NUM_ITERATIONS_KEY, Integer.toString(DEFAULT_NUM_ITERATIONS)));
     numTables = Integer.parseInt(
-      cmd.getOptionValue(NUMBER_OF_TABLES_KEY, Integer.toString(DEFAULT_NUMBER_OF_TABLES)));
+      cmd.getOptionValue(NUMBER_OF_TABLES_KEY, Integer.toString(getDefaultNumberOfTables())));
     sleepTime =
       Long.parseLong(cmd.getOptionValue(SLEEP_TIME_KEY, Long.toString(SLEEP_TIME_DEFAULT)));
 

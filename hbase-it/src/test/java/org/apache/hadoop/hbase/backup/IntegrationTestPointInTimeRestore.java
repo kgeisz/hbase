@@ -39,7 +39,6 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.hbase.HBaseConfiguration;
-import org.apache.hadoop.hbase.IntegrationTestBase;
 import org.apache.hadoop.hbase.IntegrationTestingUtility;
 import org.apache.hadoop.hbase.TableName;
 import org.apache.hadoop.hbase.backup.impl.BackupAdminImpl;
@@ -55,8 +54,6 @@ import org.apache.hadoop.hbase.client.Table;
 import org.apache.hadoop.hbase.filter.KeyOnlyFilter;
 import org.apache.hadoop.hbase.util.Bytes;
 import org.apache.hadoop.util.ToolRunner;
-import org.apache.hbase.thirdparty.com.google.common.base.MoreObjects;
-import org.apache.hbase.thirdparty.org.apache.commons.cli.CommandLine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -69,10 +66,17 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
 
   protected static final String PITR_TABLE_BASE_NAME = CLASS_NAME + ".pitr.success";
   protected static final String RESTORED_TABLE = "restoredTable";
-  protected static final int DEFAULT_NUMBER_OF_TABLES = 2;
-  protected static final int DEFAULT_NUM_ITERATIONS = 1;
+  private static final int PITR_DEFAULT_NUMBER_OF_TABLES = 2;
 
   private static Path restoreRootDir;
+
+  /**
+   * Default to 2 tables to cover the multi-table continuous backup and restore case.
+   */
+  @Override
+  protected int getDefaultNumberOfTables() {
+    return PITR_DEFAULT_NUMBER_OF_TABLES;
+  }
 
   @Override
   @BeforeEach
@@ -110,16 +114,17 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       runPitrFailureFromUsingNonContinuousFullBackup(client);
 
       // TODO:
-      //  test deleting WALs
-      //  test with custom backup location
-      //  verify ignoring incomplete/failed backups (how do I force a failure?)
+      // test deleting WALs
+      // test with custom backup location
+      // verify ignoring incomplete/failed backups (how do I force a failure?)
       createTables(PITR_TABLE_BASE_NAME);
       List<TableName> tables = Arrays.stream(tableNames).toList();
       List<String> backupIds = new ArrayList<>();
 
       // Add rows to the table
       loadRandomDataIntoTables(tables);
-      LinkedHashMap<TableName, Integer> expectedTargetTableRowCounts = getExpectedTargetTableRowCounts(tables);
+      LinkedHashMap<TableName, Integer> expectedTargetTableRowCounts =
+        getExpectedTargetTableRowCounts(tables);
 
       // Create a full backup with continuous backup enabled
       BackupRequest fullBackupRequest = createFullBackupRequest(tables, true);
@@ -138,7 +143,8 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       runPitrValidationOnlyModeTestCase(client, tables);
       runPitrFailureFromUsingTimeBeforeOldestBackup(client, tables);
       runPitrFailureFromUsingDateAfterRetentionWindow(client, tables);
-      runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts, restoreTimestamp);
+      runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts,
+        restoreTimestamp);
 
       // The original tables still have all of their rows
       int rowCountMultiplier = 2;
@@ -159,7 +165,8 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
 
         // The restored tables should not include the new rows added here
         loadRandomDataIntoTables(tables);
-        runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts, restoreTimestamp);
+        runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts,
+          restoreTimestamp);
 
         // The original table still has all of its rows
         rowCountMultiplier = rowCountMultiplier + 2;
@@ -172,12 +179,13 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
 
       // Delete a row from each table and save the deleted row
       List<byte[]> deletedRowFromEachSourceTable = deleteFirstRowFromEachTable(conn, tables);
-      verifyRowsWereDeleted(conn, tables, deletedRowFromEachSourceTable, sourceTableRowCountsPreDelete);
+      verifyRowsWereDeleted(conn, tables, deletedRowFromEachSourceTable,
+        sourceTableRowCountsPreDelete);
       waitForCheckpointToUpdateForAllTables(conn, tables);
 
       // Run PITR and verify the deleted row has been restored in each table
-      List<TableName> restoredTables
-        = runSuccessfulPitrAndVerifyRowCount(client, tables, expectedTargetTableRowCounts, restoreTimestamp);
+      List<TableName> restoredTables = runSuccessfulPitrAndVerifyRowCount(client, tables,
+        expectedTargetTableRowCounts, restoreTimestamp);
       verifyEachRestoredTableHasDeletedRow(conn, restoredTables, deletedRowFromEachSourceTable);
     }
   }
@@ -228,8 +236,8 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
     long restoreTime = System.currentTimeMillis();
 
     // Create request for PITR in validation-only mode
-    PointInTimeRestoreRequest pitrRequest
-      = createPitrRequest(tables, restoredTables, restoreTime,true);
+    PointInTimeRestoreRequest pitrRequest =
+      createPitrRequest(tables, restoredTables, restoreTime, true);
 
     // Run PITR in validation-only mode
     LOG.info("kevin: Running Point-In-Time-Restore in validation-only mode");
@@ -243,8 +251,8 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
 
     // Create bad PITR request due to date being before the oldest backup
     long restoreTimestamp = System.currentTimeMillis() - 31 * ONE_DAY_IN_MILLISECONDS;
-    PointInTimeRestoreRequest pitrRequest = createPitrRequest(tables, restoredTables,
-      restoreTimestamp, false);
+    PointInTimeRestoreRequest pitrRequest =
+      createPitrRequest(tables, restoredTables, restoreTimestamp, false);
 
     // Run actual PITR
     LOG.info("kevin: Performing faulty Point-In-Time-Restore on table {} due to bad restore date",
@@ -279,8 +287,8 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       pointInTimeRestore(pitrRequest, client);
       fail("Expected PITR to fail due to using date after retention window");
     } catch (IOException e) {
-      String expectedMsg = String.format(
-        "Requested recovery time (%s) is in the future", restoreTimestamp);
+      String expectedMsg =
+        String.format("Requested recovery time (%s) is in the future", restoreTimestamp);
       assertTrue(e.getMessage().contains(expectedMsg),
         getIOExceptionAssertionFailureMsg(expectedMsg, e));
       LOG.info("kevin: Got expected IOException after attempting PITR using a date after the "
@@ -288,13 +296,14 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
     }
   }
 
-  private List<TableName> runSuccessfulPitrAndVerifyRowCount(BackupAdmin client, List<TableName> tables,
-    LinkedHashMap<TableName, Integer> expectedPostPitrRowCounts, long restoreTimestamp) throws IOException {
+  private List<TableName> runSuccessfulPitrAndVerifyRowCount(BackupAdmin client,
+    List<TableName> tables, LinkedHashMap<TableName, Integer> expectedPostPitrRowCounts,
+    long restoreTimestamp) throws IOException {
     List<TableName> restoredTables = getTargetTablesForPitrRestore(tables);
 
     // Create PITR request
-    PointInTimeRestoreRequest pitrRequest = createPitrRequest(tables, restoredTables,
-      restoreTimestamp, false);
+    PointInTimeRestoreRequest pitrRequest =
+      createPitrRequest(tables, restoredTables, restoreTimestamp, false);
 
     // Run PITR
     LOG.info("kevin: Performing Point-In-Time-Restore on tables {} and restoring to tables {}",
@@ -370,9 +379,7 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
     byte[] firstRowKey = null;
 
     // Scan for exactly one row, returning only keys
-    Scan scan = new Scan()
-      .setOneRowLimit()
-      .setFilter(new KeyOnlyFilter());
+    Scan scan = new Scan().setOneRowLimit().setFilter(new KeyOnlyFilter());
 
     try (ResultScanner scanner = table.getScanner(scan)) {
       Result result = scanner.next();
@@ -391,7 +398,8 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
   }
 
   private void verifyRowsWereDeleted(Connection conn, List<TableName> tables,
-    List<byte[]> deletedRows, LinkedHashMap<TableName, Integer> preDeleteRowCounts) throws IOException {
+    List<byte[]> deletedRows, LinkedHashMap<TableName, Integer> preDeleteRowCounts)
+    throws IOException {
     LinkedHashMap<TableName, Integer> postDeleteRowCounts = getTableRowCounts(tables);
     Iterator<byte[]> deletedRowsIterator = deletedRows.iterator();
 
@@ -403,16 +411,14 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       byte[] deletedRow = deletedRowsIterator.next();
 
       // Verify the table now has one less row
-      String msg = String.format(
-        "Expected actual row count for table %s to be %d, got %d instead",
-        tableName, expectedRowCount, actualRowCount
-      );
+      String msg = String.format("Expected actual row count for table %s to be %d, got %d instead",
+        tableName, expectedRowCount, actualRowCount);
       assertEquals(actualRowCount, expectedRowCount, msg);
 
       // Verify the deleted row is no longer in the table
       try (Table table = conn.getTable(tableName)) {
-        msg = String.format("Expected row to be deleted from table %s: %s",
-          table, Bytes.toString(deletedRow));
+        msg = String.format("Expected row to be deleted from table %s: %s", table,
+          Bytes.toString(deletedRow));
         assertFalse(rowExistsInTable(table, deletedRow), msg);
       }
     }
@@ -421,11 +427,10 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
   /**
    * Verifies each table restored with PITR contains the row that was deleted from the corresponding
    * source table
-   * @param conn Connection object
+   * @param conn           Connection object
    * @param restoredTables tables restored using PITR
-   * @param deletedRows the row deleted from each corresponding source table that was restored
-   *                    using PITR
-   * @throws IOException
+   * @param deletedRows    the row deleted from each corresponding source table that was restored
+   *                       using PITR
    */
   private void verifyEachRestoredTableHasDeletedRow(Connection conn, List<TableName> restoredTables,
     List<byte[]> deletedRows) throws IOException {
@@ -438,8 +443,8 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
       TableName restoredTable = restoredTablesIterator.next();
       byte[] restoredRow = deletedRowsIterator.next();
       try (Table table = conn.getTable(restoredTable)) {
-        String msg = String.format("Expected row to exist in table %s: %s",
-          table, Bytes.toString(restoredRow));
+        String msg = String.format("Expected row to exist in table %s: %s", table,
+          Bytes.toString(restoredRow));
         assertTrue(rowExistsInTable(table, restoredRow), msg);
       }
     }
@@ -460,17 +465,17 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
     }
   }
 
-  private void verifyExpectedSourceTableRowCounts(List<TableName> tables, int rowCountMultiplier) throws IOException {
-    LinkedHashMap<TableName, Integer> expectedSourceTableRowCounts
-      = calculateExpectedSourceTableRowCounts(tables, rowCountMultiplier);
+  private void verifyExpectedSourceTableRowCounts(List<TableName> tables, int rowCountMultiplier)
+    throws IOException {
+    LinkedHashMap<TableName, Integer> expectedSourceTableRowCounts =
+      calculateExpectedSourceTableRowCounts(tables, rowCountMultiplier);
     verifyExpectedRowCountInAllTables(expectedSourceTableRowCounts);
   }
 
   /**
    * Gets the current row count for each table in the provided list
    * @param tables - tables we want to get the row count for
-   * @return       - Map where keys are each table and the values are each table's row count
-   * @throws IOException
+   * @return - Map where keys are each table and the values are each table's row count
    */
   private LinkedHashMap<TableName, Integer> getTableRowCounts(List<TableName> tables)
     throws IOException {
@@ -488,18 +493,16 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
    * Gets the current row count of each source table and maps them to the name of each target table.
    * This acts as the expected row count for each target table after the source tables have been
    * mutated and a PITR has been run.
-   * @param tables - tables we want to get the current row count for so these values can be
-   *                 verified later after PITR
-   * @return       - Map of restored tables to expected row count
-   * @throws IOException
+   * @param tables - tables we want to get the current row count for so these values can be verified
+   *               later after PITR
+   * @return - Map of restored tables to expected row count
    */
   private LinkedHashMap<TableName, Integer> getExpectedTargetTableRowCounts(List<TableName> tables)
     throws IOException {
     List<TableName> targetTables = getTargetTablesForPitrRestore(tables);
     LinkedHashMap<TableName, Integer> expectedRowCounts = new LinkedHashMap<>();
     for (int i = 0; i < tables.size(); i++) {
-      expectedRowCounts.put(targetTables.get(i),
-        PITRTestUtil.getRowCount(util, tables.get(i)));
+      expectedRowCounts.put(targetTables.get(i), PITRTestUtil.getRowCount(util, tables.get(i)));
     }
     return expectedRowCounts;
   }
@@ -509,10 +512,10 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
    * at a certain time
    * @param tables             - source tables
    * @param rowCountMultiplier - factor used to calculate each table's row count
-   * @return                   - Map of TableNames to expected row count for each table
+   * @return - Map of TableNames to expected row count for each table
    */
-  private LinkedHashMap<TableName, Integer> calculateExpectedSourceTableRowCounts(List<TableName> tables,
-    int rowCountMultiplier) {
+  private LinkedHashMap<TableName, Integer>
+    calculateExpectedSourceTableRowCounts(List<TableName> tables, int rowCountMultiplier) {
     int expectedRowCount = rowsInIteration * rowCountMultiplier;
     LinkedHashMap<TableName, Integer> expectedRowCounts = new LinkedHashMap<>();
     for (int i = 0; i < tables.size(); i++) {
@@ -535,7 +538,8 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
         waitForCheckpointTimestampsToUpdate(conn, latestMutationTimestamp, tableName);
       }
     }
-    LOG.info("Done waiting for checkpoint timestamps to update for tables {}. "
+    LOG.info(
+      "Done waiting for checkpoint timestamps to update for tables {}. "
         + "Total wait time: {} seconds",
       tables, (System.currentTimeMillis() - waitStartTime) / 1000);
   }
@@ -571,84 +575,5 @@ public class IntegrationTestPointInTimeRestore extends IntegrationTestBackupRest
 //    IntegrationTestingUtility.setUseDistributedCluster(conf);
     int status = ToolRunner.run(conf, new IntegrationTestPointInTimeRestore(), args);
     System.exit(status);
-  }
-
-  /**
-   * This method is useful for ensuring important test parameters are initialized when running
-   * integration tests in IntelliJ or in the command line with Maven. Tests executed in the command
-   * line via the bin/hbase command have their parameters set in
-   * {@link IntegrationTestBase#processOptions}
-   */
-  @Override
-  protected void initializeTestParameters() {
-    util = new IntegrationTestingUtility();
-    conf = util.getConfiguration();
-
-    regionsCountPerServer = conf.getInt(REGION_COUNT_KEY,
-      regionsCountPerServer > 0 ? regionsCountPerServer : DEFAULT_REGION_COUNT);
-    LOG.debug("regionsCountPerServer is set to {}", regionsCountPerServer);
-
-    regionServerCount = conf.getInt(REGIONSERVER_COUNT_KEY,
-      regionServerCount > 0 ? regionServerCount : DEFAULT_REGIONSERVER_COUNT);
-    LOG.debug("regionServerCount is set to {}", regionServerCount);
-
-    rowsInIteration = conf.getInt(ROWS_PER_ITERATION_KEY,
-      rowsInIteration > 0 ? rowsInIteration : DEFAULT_ROWS_IN_ITERATION);
-    LOG.debug("rowsInIteration is set to {}", rowsInIteration);
-
-    // The PITR window can only be so large (up to 60 days). Each iteration changes the "current
-    // day" within the test, so we only allow between 1 and 3 iterations. Fewer iterations means
-    // the test takes less time
-    numIterations =
-      conf.getInt(NUM_ITERATIONS_KEY, numIterations >= 1 && numIterations <= 3 ?
-        numIterations : DEFAULT_NUM_ITERATIONS);
-    LOG.debug("numIterations is set to {}", numIterations);
-
-    // We want this integration test to use 2 tables at minimum to cover the multi-table continuous
-    // backup case
-    numTables =
-      conf.getInt(NUMBER_OF_TABLES_KEY, numTables > 1 ? numTables : DEFAULT_NUMBER_OF_TABLES);
-    LOG.debug("numTables is set to {}", numTables);
-
-    sleepTime = conf.getLong(SLEEP_TIME_KEY, sleepTime > 0 ? sleepTime : SLEEP_TIME_DEFAULT);
-    LOG.debug("sleepTime is set to {}", sleepTime);
-  }
-
-  @Override
-  protected void addOptions() {
-    addOptWithArg(REGIONSERVER_COUNT_KEY,
-      "Total number of region servers. Default: " + DEFAULT_REGIONSERVER_COUNT);
-    addOptWithArg(REGION_COUNT_KEY, "Total number of regions. Default: " + DEFAULT_REGION_COUNT);
-    addOptWithArg(ROWS_PER_ITERATION_KEY,
-      "Total number of data rows to be loaded during one iteration. Default: "
-        + DEFAULT_ROWS_IN_ITERATION);
-    addOptWithArg(NUM_ITERATIONS_KEY,
-      "Total number iterations. Default: " + DEFAULT_NUM_ITERATIONS);
-    addOptWithArg(NUMBER_OF_TABLES_KEY,
-      "Total number of tables in the test. Default: " + DEFAULT_NUMBER_OF_TABLES);
-    addOptWithArg(SLEEP_TIME_KEY, "Sleep time of chaos monkey in ms "
-      + "to restart random region server. Default: " + SLEEP_TIME_DEFAULT);
-  }
-
-  @Override
-  protected void processOptions(CommandLine cmd) {
-    super.processOptions(cmd);
-    regionsCountPerServer = Integer
-      .parseInt(cmd.getOptionValue(REGION_COUNT_KEY, Integer.toString(DEFAULT_REGION_COUNT)));
-    regionServerCount = Integer.parseInt(
-      cmd.getOptionValue(REGIONSERVER_COUNT_KEY, Integer.toString(DEFAULT_REGIONSERVER_COUNT)));
-    rowsInIteration = Integer.parseInt(
-      cmd.getOptionValue(ROWS_PER_ITERATION_KEY, Integer.toString(DEFAULT_ROWS_IN_ITERATION)));
-    numIterations = Integer
-      .parseInt(cmd.getOptionValue(NUM_ITERATIONS_KEY, Integer.toString(DEFAULT_NUM_ITERATIONS)));
-    numTables = Integer.parseInt(
-      cmd.getOptionValue(NUMBER_OF_TABLES_KEY, Integer.toString(DEFAULT_NUMBER_OF_TABLES)));
-    sleepTime =
-      Long.parseLong(cmd.getOptionValue(SLEEP_TIME_KEY, Long.toString(SLEEP_TIME_DEFAULT)));
-
-    LOG.info(MoreObjects.toStringHelper("Parsed Options")
-      .add(REGION_COUNT_KEY, regionsCountPerServer).add(REGIONSERVER_COUNT_KEY, regionServerCount)
-      .add(ROWS_PER_ITERATION_KEY, rowsInIteration).add(NUM_ITERATIONS_KEY, numIterations)
-      .add(NUMBER_OF_TABLES_KEY, numTables).add(SLEEP_TIME_KEY, sleepTime).toString());
   }
 }
